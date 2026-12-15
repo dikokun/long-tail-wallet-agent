@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Long Tail Wallet Agent — what moved your Solana wallet?</title>
+<style>
+  :root{--bg:#0b0f14;--card:#121922;--line:#1f2a38;--text:#e8eef5;--muted:#8fa3b8;--up:#2ecc8f;--down:#ff5c6c;--accent:#f5c542}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
+  main{max-width:920px;margin:0 auto;padding:32px 18px 64px}
+  h1{font-size:30px;margin:0 0 6px}.sub{color:var(--muted);margin:0 0 24px}
+  .row{display:flex;gap:10px;flex-wrap:wrap}
+  input{flex:1;min-width:260px;background:var(--card);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:13px 14px;font-size:15px}
+  button{background:var(--accent);border:0;border-radius:10px;padding:13px 20px;font-weight:700;cursor:pointer}
+  button.ghost{background:var(--card);color:var(--text);border:1px solid var(--line)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px;margin-top:18px}
+  .headline{font-size:21px;font-weight:700}
+  .flags{color:var(--accent);margin:12px 0 0;padding-left:18px}
+  table{width:100%;border-collapse:collapse;margin-top:8px}
+  th,td{text-align:right;padding:10px 8px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+  th:first-child,td:first-child{text-align:left}th{color:var(--muted);font-size:13px;text-transform:uppercase;letter-spacing:.04em}
+  .up{color:var(--up)}.down{color:var(--down)}.muted{color:var(--muted);font-size:13px}
+  a{color:var(--accent);text-decoration:none}
+  .bar{height:8px;background:#0b0f14;border-radius:4px;overflow:hidden;min-width:70px}
+  .bar i{display:block;height:100%;background:var(--accent)}
+  #status{margin-top:14px;color:var(--muted)}
+  footer{margin-top:28px;color:var(--muted);font-size:13px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Long Tail Wallet Agent</h1>
+  <p class="sub">Paste a Solana wallet. The agent reads live balances from Solana RPC, prices them with CoinGecko, and writes the memo: what moved your wallet in 24h, by how many dollars, and where the risk sits. Every number links to its source.</p>
+  <div class="row">
+    <input id="addr" placeholder="Solana wallet address" spellcheck="false">
+    <button id="go">Write my memo</button>
+    <button id="demo" class="ghost">Try a demo wallet</button>
+  </div>
+  <div id="status"></div>
+  <div id="out"></div>
+  <footer>Data by <a href="https://www.coingecko.com/en/api">CoinGecko API</a> · Balances via Solana public RPC · Unmapped tokens are shown unpriced, never guessed.</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const money=n=>"$"+Math.abs(n).toLocaleString(undefined,{maximumFractionDigits:2});
+const signed=n=>(n>=0?"+":"−")+money(n);
+function spark(points,up){
+  if(!points||points.length<2)return"";
+  const w=110,h=28,min=Math.min(...points),max=Math.max(...points),r=(max-min)||1;
+  const pts=points.map((p,i)=>`${(i/(points.length-1)*w).toFixed(1)},${(h-3-(p-min)/r*(h-6)).toFixed(1)}`).join(" ");
+  return `<svg width="${w}" height="${h}"><polyline fill="none" stroke="${up?"#2ecc8f":"#ff5c6c"}" stroke-width="2" points="${pts}"/></svg>`;
+}
+async function run(address){
+  $("status").textContent="Reading wallet from Solana RPC and pricing with CoinGecko…";
+  $("out").innerHTML="";
+  try{
+    const res=await fetch("/api/wallet?address="+encodeURIComponent(address));
+    const d=await res.json();
+    if(!res.ok)throw new Error(d.error||res.status);
+    $("status").textContent=`Memo generated ${d.generated_at} in ${d.elapsed_ms} ms · ${d.sources.balances} · ${d.sources.prices}`;
+    const rows=d.holdings.map(h=>`<tr>
+      <td><b>${h.symbol}</b> <span class="muted">${h.amount.toLocaleString(undefined,{maximumFractionDigits:4})}</span><br>${spark(h.sparkline,h.pct24>=0)}</td>
+      <td>$${h.price<1?h.price.toFixed(4):h.price.toLocaleString(undefined,{maximumFractionDigits:2})}<br><span class="${h.pct24>=0?"up":"down"}">${h.pct24>=0?"+":""}${h.pct24.toFixed(2)}% 24h</span></td>
+      <td>${money(h.value)}<br><span class="muted">${(h.weight*100).toFixed(1)}% of wallet</span><div class="bar"><i style="width:${Math.min(100,h.weight*100)}%"></i></div></td>
+      <td class="${h.impact24>=0?"up":"down"}"><b>${signed(h.impact24)}</b><br><span class="muted">${d.total_impact24?Math.abs(h.impact_share*100).toFixed(0):0}% of the move</span></td>
+      <td><a href="${h.source}" target="_blank" rel="noopener">CoinGecko ↗</a></td></tr>`).join("");
+    const unmapped=d.unmapped.length?`<p class="muted">Unpriced (not in curated mint map): ${d.unmapped.map(u=>u.symbol+" "+u.amount.toLocaleString(undefined,{maximumFractionDigits:4})).join(", ")}</p>`:"";
+    $("out").innerHTML=`<section class="card"><div class="headline">${d.headline}</div>
+      ${d.flags.length?`<ul class="flags">${d.flags.map(f=>`<li>${f}</li>`).join("")}</ul>`:""}
+      <table><thead><tr><th>Holding · 7d</th><th>Price</th><th>Value</th><th>24h impact</th><th>Source</th></tr></thead><tbody>${rows}</tbody></table>
+      ${unmapped}
+      <p class="muted">Impact = value now minus value 24h ago at the same balance, using CoinGecko's 24h change. The agent explains what moved the wallet; it does not claim to know why the market moved.</p></section>`;
+  }catch(e){$("status").textContent="Error: "+e.message;}
+}
+$("go").onclick=()=>run($("addr").value.trim());
+$("addr").addEventListener("keydown",e=>{if(e.key==="Enter")run($("addr").value.trim());});
+$("demo").onclick=()=>{$("addr").value="5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9";run($("addr").value);};
+const q=new URLSearchParams(location.search).get("address");
+if(q){$("addr").value=q;run(q);}
+</script>
+</body>
+</html>
